@@ -1,5 +1,8 @@
 # AI Mock Interview Platform 🚀
 
+https://ai-mock-interview-platform-khaki.vercel.app --backend    
+https://client-lake-omega-12.vercel.app/ ---frontend
+
 An AI-powered full-stack mock interview and resume evaluation platform. Practice technical interviews across 8 specialized engineering domains with real-time AI feedback, scoring, and automated resume analysis.
 
 ## Features ✨
