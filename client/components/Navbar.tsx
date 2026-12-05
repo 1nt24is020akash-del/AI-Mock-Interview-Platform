@@ -76,6 +76,16 @@ export function Navbar() {
         { href: "/#domains", label: "Domains", icon: "🧩" },
       ];
 
+  const mobileLinks = isLoggedIn
+    ? [
+        ...navLinks,
+        { href: "/dashboard?tab=resume", label: "Resume", icon: "📄", show: true },
+        { href: "/readiness#skills", label: "Skill Assessment", icon: "💻", show: true },
+        { href: "/progress-history", label: "Progress History", icon: "📈", show: true },
+        { href: "/history", label: "Reports", icon: "📊", show: true },
+      ]
+    : navLinks;
+
   return (
     <nav
       className={`sticky top-0 z-50 w-full transition-all duration-300 ${
@@ -189,7 +199,7 @@ export function Navbar() {
         }`}
       >
         <div className="bg-background/95 backdrop-blur-xl border-t border-border/50 px-4 py-4 space-y-1">
-          {navLinks.map((link) => (
+          {mobileLinks.map((link) => (
             <Link key={link.href} href={link.href}>
               <div
                 className={`flex items-center gap-3 px-4 py-2.5 rounded-xl transition-colors ${

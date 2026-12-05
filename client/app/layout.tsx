@@ -4,6 +4,7 @@ import "./globals.css";
 
 import { AuthProvider } from "@/context/Authcontext";
 import { Navbar } from "@/components/Navbar";
+import { AppShell } from "@/components/AppShell";
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -30,7 +31,7 @@ export default function RootLayout({
       <body>
         <AuthProvider>
           <Navbar />
-          {children}
+          <AppShell>{children}</AppShell>
         </AuthProvider>
       </body>
     </html>

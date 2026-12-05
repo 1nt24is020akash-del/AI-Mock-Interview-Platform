@@ -4,8 +4,8 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { useAuth } from "@/hooks/useAuth";
 import axiosInstance from "@/lib/axios";
-import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { Suspense, useEffect, useRef, useState } from "react";
 import ReadinessDashboard from "@/components/readiness/ReadinessDashboard";
 
 import {
@@ -1103,16 +1103,6 @@ const page = () => {
   const [mentorFeedbacks, setMentorFeedbacks] = useState<any[]>([]);
 
   useEffect(() => {
-    if (typeof window !== "undefined") {
-      const params = new URLSearchParams(window.location.search);
-      const tabParam = params.get("tab");
-      if (tabParam === "resume" || tabParam === "history" || tabParam === "readiness") {
-        setActiveTab(tabParam);
-      }
-    }
-  }, []);
-
-  useEffect(() => {
     const hasLocalToken = typeof window !== "undefined" && !!localStorage.getItem("token");
     if (!authLoading && !isLoggedIn && !hasLocalToken) {
       router.push("/login");
@@ -1187,6 +1177,9 @@ const page = () => {
 
   return (
     <div className="min-h-screen bg-background">
+      <Suspense fallback={null}>
+        <DashboardTabSync onTabChange={setActiveTab} />
+      </Suspense>
       <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-8 md:py-12 space-y-8">
         {/* ── Header ── */}
         <section className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
@@ -1687,6 +1680,25 @@ const page = () => {
     </div>
   );
 };
+
+function DashboardTabSync({
+  onTabChange,
+}: {
+  onTabChange: (tab: "readiness" | "history" | "resume") => void;
+}) {
+  const searchParams = useSearchParams();
+  const tabParam = searchParams.get("tab");
+
+  useEffect(() => {
+    if (tabParam === "resume" || tabParam === "history" || tabParam === "readiness") {
+      onTabChange(tabParam);
+    } else {
+      onTabChange("readiness");
+    }
+  }, [tabParam, onTabChange]);
+
+  return null;
+}
 
 function ScoreBadge({ score }: { score: number }) {
   const color =

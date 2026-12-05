@@ -2,7 +2,7 @@
 
 import React from "react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
 import {
   LayoutDashboard,
   Award,
@@ -26,18 +26,48 @@ interface SidebarProps {
 
 export default function Sidebar({ className = "" }: SidebarProps) {
   const pathname = usePathname();
+  const searchParams = useSearchParams();
+  const activeTabParam = searchParams.get("tab");
   const { user, hasRole, hasPermission } = useAuth();
 
   const items = [
-    { name: "Dashboard", href: "/dashboard", icon: LayoutDashboard, badge: null, show: true },
+    {
+      name: "Dashboard",
+      href: "/dashboard",
+      icon: LayoutDashboard,
+      badge: null,
+      show: true,
+      isActive: pathname === "/dashboard" && activeTabParam !== "resume",
+    },
     { name: "Interview", href: "/practice", icon: Award, badge: "AI", show: true },
     { name: "Recruiter Simulator", href: "/recruiter", icon: Building2, badge: "Co.", show: true },
     { name: "Peer Arena", href: "/arena", icon: Swords, badge: "Live", show: true },
-    { name: "Resume", href: "/resume", icon: FileText, badge: null, show: true },
-    { name: "Skill Assessment", href: "/skill-assessment", icon: Code2, badge: null, show: true },
+    {
+      name: "Resume",
+      href: "/dashboard?tab=resume",
+      icon: FileText,
+      badge: null,
+      show: true,
+      isActive: pathname === "/resume" || (pathname === "/dashboard" && activeTabParam === "resume"),
+    },
+    {
+      name: "Skill Assessment",
+      href: "/readiness#skills",
+      icon: Code2,
+      badge: null,
+      show: true,
+      isActive: pathname === "/skill-assessment",
+    },
     { name: "Placement Readiness", href: "/readiness", icon: Target, badge: "Core", show: true },
     { name: "Progress History", href: "/progress-history", icon: TrendingUp, badge: null, show: true },
-    { name: "Reports", href: "/reports", icon: BarChart3, badge: null, show: true },
+    {
+      name: "Reports",
+      href: "/history",
+      icon: BarChart3,
+      badge: null,
+      show: true,
+      isActive: pathname === "/history" || pathname === "/reports",
+    },
     {
       name: "Mentor Hub",
       href: "/mentor",
@@ -73,8 +103,10 @@ export default function Sidebar({ className = "" }: SidebarProps) {
           {items.map((item) => {
             const Icon = item.icon;
             const isActive =
-              pathname === item.href ||
-              (item.href !== "/dashboard" && pathname.startsWith(item.href));
+              typeof item.isActive === "boolean"
+                ? item.isActive
+                : pathname === item.href ||
+                  (item.href !== "/dashboard" && pathname.startsWith(item.href));
 
             return (
               <Link

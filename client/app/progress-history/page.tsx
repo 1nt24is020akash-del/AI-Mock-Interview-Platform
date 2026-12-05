@@ -4,7 +4,6 @@ import React, { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import axiosInstance from "@/lib/axios";
 import { useAuth } from "@/hooks/useAuth";
-import Sidebar from "@/components/Sidebar";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import {
@@ -275,12 +274,9 @@ export default function ProgressHistoryPage() {
   const isImprovementNegative = (improvement ?? 0) < 0;
 
   return (
-    <div className="flex min-h-screen bg-background text-foreground">
-      {/* ── Left Sidebar Navigation (Desktop) ── */}
-      <Sidebar className="hidden md:flex" />
-
+    <div className="min-h-screen bg-background text-foreground">
       {/* ── Main Content Area ── */}
-      <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl mx-auto space-y-8">
+      <main className="p-4 sm:p-6 lg:p-8 max-w-7xl mx-auto space-y-8">
         {/* Header Banner */}
         <section className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-zinc-800 pb-5">
           <div>
