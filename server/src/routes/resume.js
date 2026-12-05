@@ -1,5 +1,6 @@
 const express = require("express");
 const { protect } = require("../middleware/auth.js");
+const { requirePermission } = require("../middleware/rbac.js");
 const multer = require("multer");
 const path = require("path");
 const { analyzeResume } = require("../controllers/resumecontroller.js");
@@ -64,6 +65,6 @@ const handleUpload = (req, res, next) => {
   });
 };
 
-router.post("/analyze", protect, handleUpload, analyzeResume);
+router.post("/analyze", protect, requirePermission("resume:analyze"), handleUpload, analyzeResume);
 
 module.exports = router;

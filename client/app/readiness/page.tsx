@@ -235,6 +235,9 @@ export default function PlacementReadinessPage() {
   useEffect(() => {
     fetchCurrentReadiness();
     fetchRoadmap();
+    if (typeof window !== "undefined" && window.location.hash === "#skills") {
+      setEditingSkills(true);
+    }
   }, []);
 
   const handleCandidateTypeChange = async (newType: CandidateType) => {

@@ -20,6 +20,33 @@ const MessageSchema = new mongoose.Schema({
 const InterviewSchema = new mongoose.Schema({
   userId: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
   domain: { type: String, required: true },
+  simulationMode: {
+    type: String,
+    enum: ["standard", "company"],
+    default: "standard",
+  },
+  companyProfile: {
+    id: { type: String, default: "" },
+    name: { type: String, default: "" },
+    category: { type: String, default: "" },
+    style: { type: String, default: "" },
+    hiringBar: { type: Number, default: 75 },
+    criteria: [{ name: String, weight: Number }],
+  },
+  companyEvaluation: {
+    overallFitScore: { type: Number, default: null },
+    hiringVerdict: { type: String, default: "" },
+    meetsExpectations: { type: Boolean, default: false },
+    criteriaBreakdown: [
+      {
+        criterion: { type: String },
+        weight: { type: Number },
+        score: { type: Number },
+        observation: { type: String },
+      },
+    ],
+    companyFeedback: { type: String, default: "" },
+  },
   currentQuestion: { type: String, default: "" },
   score: { type: Number, default: 0 },
   duration: { type: Number, default: 0 }, // minutes

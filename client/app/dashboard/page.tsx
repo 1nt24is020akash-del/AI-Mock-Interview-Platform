@@ -1100,6 +1100,17 @@ const page = () => {
   const [activeTab, setActiveTab] = useState<"readiness" | "history" | "resume">("readiness");
   const [selectedSession, setSelectedSession] = useState<any | null>(null);
   const [loadingDetails, setLoadingDetails] = useState(false);
+  const [mentorFeedbacks, setMentorFeedbacks] = useState<any[]>([]);
+
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      const params = new URLSearchParams(window.location.search);
+      const tabParam = params.get("tab");
+      if (tabParam === "resume" || tabParam === "history" || tabParam === "readiness") {
+        setActiveTab(tabParam);
+      }
+    }
+  }, []);
 
   useEffect(() => {
     const hasLocalToken = typeof window !== "undefined" && !!localStorage.getItem("token");
@@ -1109,7 +1120,13 @@ const page = () => {
   }, [isLoggedIn, authLoading, router]);
 
   useEffect(() => {
-    if (isLoggedIn) fetchInterviews();
+    if (isLoggedIn) {
+      fetchInterviews();
+      axiosInstance
+        .get("/api/rbac/student/feedback")
+        .then((res) => setMentorFeedbacks(res.data?.feedbacks || []))
+        .catch(() => {});
+    }
   }, [isLoggedIn]);
   const fetchInterviews = async () => {
     try {
@@ -1459,6 +1476,35 @@ const page = () => {
             <ResumePanel onDomainSelect={handleSelectDomain} />
           )}
         </section>
+
+        {mentorFeedbacks.length > 0 && (
+          <Card className="p-5 border border-primary/20 bg-primary/[0.02] space-y-3">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-bold text-foreground flex items-center gap-2">
+                <Award className="w-4 h-4 text-primary" /> Mentor Coaching Feedback (
+                {mentorFeedbacks.length})
+              </h3>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {mentorFeedbacks.slice(0, 4).map((fb) => (
+                <div
+                  key={fb._id}
+                  className="p-3.5 rounded-xl border border-border/60 bg-card text-xs space-y-1.5"
+                >
+                  <div className="flex items-center justify-between font-bold">
+                    <span>
+                      From {fb.mentorId?.name || "Mentor"} • {fb.rating}/5 ★
+                    </span>
+                    <span className="text-[10px] text-muted-foreground">
+                      {new Date(fb.createdAt).toLocaleDateString()}
+                    </span>
+                  </div>
+                  <p className="text-muted-foreground leading-relaxed">{fb.comment}</p>
+                </div>
+              ))}
+            </div>
+          </Card>
+        )}
       </div>
       {ShowDomainSelector && (
         <div

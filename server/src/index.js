@@ -7,13 +7,16 @@ const authRoutes = require("./routes/auth.js");
 const interviewRoutes = require("./routes/interview.js");
 const resumeRoutes = require("./routes/resume.js");
 const readinessRoutes = require("./routes/readiness.js");
+const rbacRoutes = require("./routes/rbac.js");
+const recruiterRoutes = require("./routes/recruiter.js");
+const arenaRoutes = require("./routes/arena.js");
 
 const app = express();
 
 app.use(
   cors({
     origin: "*",
-    methods: ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+    methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allowedHeaders: ["Content-Type", "Authorization"],
   }),
 );
@@ -35,6 +38,9 @@ app.use("/api/auth", authRoutes);
 app.use("/api/interviews", interviewRoutes);
 app.use("/api/resume", resumeRoutes);
 app.use("/api/readiness", readinessRoutes);
+app.use("/api/rbac", rbacRoutes);
+app.use("/api/recruiter", recruiterRoutes);
+app.use("/api/arena", arenaRoutes);
 
 const PORT = process.env.PORT || 5000;
 

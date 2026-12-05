@@ -12,75 +12,65 @@ import {
   TrendingUp,
   BarChart3,
   Sparkles,
+  Building2,
+  Swords,
+  Shield,
+  GraduationCap,
+  ShieldCheck,
 } from "lucide-react";
+import { useAuth } from "@/hooks/useAuth";
 
 interface SidebarProps {
   className?: string;
 }
 
-export const SIDEBAR_NAV_ITEMS = [
-  {
-    name: "Dashboard",
-    href: "/dashboard",
-    icon: LayoutDashboard,
-    badge: null,
-  },
-  {
-    name: "Interview",
-    href: "/practice",
-    icon: Award,
-    badge: "AI",
-  },
-  {
-    name: "Resume",
-    href: "/resume",
-    icon: FileText,
-    badge: null,
-  },
-  {
-    name: "Skill Assessment",
-    href: "/skill-assessment",
-    icon: Code2,
-    badge: null,
-  },
-  {
-    name: "Placement Readiness",
-    href: "/readiness",
-    icon: Target,
-    badge: "Core",
-  },
-  {
-    name: "Progress History",
-    href: "/progress-history",
-    icon: TrendingUp,
-    badge: "Live",
-  },
-  {
-    name: "Reports",
-    href: "/reports",
-    icon: BarChart3,
-    badge: null,
-  },
-];
-
 export default function Sidebar({ className = "" }: SidebarProps) {
   const pathname = usePathname();
+  const { user, hasRole, hasPermission } = useAuth();
+
+  const items = [
+    { name: "Dashboard", href: "/dashboard", icon: LayoutDashboard, badge: null, show: true },
+    { name: "Interview", href: "/practice", icon: Award, badge: "AI", show: true },
+    { name: "Recruiter Simulator", href: "/recruiter", icon: Building2, badge: "Co.", show: true },
+    { name: "Peer Arena", href: "/arena", icon: Swords, badge: "Live", show: true },
+    { name: "Resume", href: "/resume", icon: FileText, badge: null, show: true },
+    { name: "Skill Assessment", href: "/skill-assessment", icon: Code2, badge: null, show: true },
+    { name: "Placement Readiness", href: "/readiness", icon: Target, badge: "Core", show: true },
+    { name: "Progress History", href: "/progress-history", icon: TrendingUp, badge: null, show: true },
+    { name: "Reports", href: "/reports", icon: BarChart3, badge: null, show: true },
+    {
+      name: "Mentor Hub",
+      href: "/mentor",
+      icon: GraduationCap,
+      badge: "Mentor",
+      show: hasRole("mentor", "admin") || hasPermission("mentor:review_students"),
+    },
+    {
+      name: "Admin Console",
+      href: "/admin",
+      icon: Shield,
+      badge: "Admin",
+      show: hasRole("admin") || hasPermission("admin:manage_users"),
+    },
+    { name: "Security Center", href: "/security", icon: ShieldCheck, badge: null, show: true },
+  ].filter((i) => i.show);
 
   return (
     <aside
       className={`w-64 flex-shrink-0 bg-zinc-950/90 border-r border-zinc-800/80 min-h-[calc(100vh-4rem)] p-4 flex flex-col justify-between ${className}`}
     >
       <div className="space-y-6">
-        {/* Navigation Label */}
-        <div className="px-3 pt-2">
+        <div className="px-3 pt-2 flex items-center justify-between">
           <p className="text-[10px] font-black uppercase tracking-widest text-zinc-500">
             Navigation Menu
           </p>
+          <span className="text-[9px] font-bold px-2 py-0.5 rounded bg-primary/20 text-primary uppercase">
+            {user?.role || "student"}
+          </span>
         </div>
 
-        {/* Sidebar Links */}
-        <nav className="space-y-1.5">
-          {SIDEBAR_NAV_ITEMS.map((item) => {
+        <nav className="space-y-1">
+          {items.map((item) => {
             const Icon = item.icon;
             const isActive =
               pathname === item.href ||
@@ -97,17 +87,13 @@ export default function Sidebar({ className = "" }: SidebarProps) {
                 }`}
               >
                 <div className="flex items-center gap-3">
-                  <Icon
-                    className={`w-4 h-4 ${
-                      isActive ? "text-primary" : "text-zinc-500"
-                    }`}
-                  />
+                  <Icon className={`w-4 h-4 ${isActive ? "text-primary" : "text-zinc-500"}`} />
                   <span>{item.name}</span>
                 </div>
 
                 {item.badge && (
                   <span
-                    className={`text-[9px] font-black uppercase px-1.5 py-0.2 rounded-md ${
+                    className={`text-[9px] font-black uppercase px-1.5 py-0.5 rounded-md ${
                       isActive
                         ? "bg-primary text-black"
                         : "bg-zinc-800 text-zinc-400 border border-zinc-700/60"
@@ -122,14 +108,13 @@ export default function Sidebar({ className = "" }: SidebarProps) {
         </nav>
       </div>
 
-      {/* Footer Info Box */}
-      <div className="p-3.5 rounded-2xl bg-gradient-to-br from-primary/10 via-zinc-900 to-zinc-950 border border-primary/20 text-xs space-y-2">
+      <div className="p-3.5 rounded-2xl bg-gradient-to-br from-primary/10 via-zinc-900 to-zinc-950 border border-primary/20 text-xs space-y-2 mt-6">
         <div className="flex items-center gap-1.5 text-primary font-bold text-[11px]">
           <Sparkles className="w-3.5 h-3.5" />
           <span>Placement Engine</span>
         </div>
         <p className="text-[11px] text-zinc-400 leading-snug">
-          Track interview sessions, resume score, and AI learning roadmaps in real-time.
+          Adaptive interviews, company simulations, peer arena, and enterprise RBAC security.
         </p>
       </div>
     </aside>
