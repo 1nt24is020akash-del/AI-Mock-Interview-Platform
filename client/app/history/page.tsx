@@ -311,7 +311,7 @@ export default function HistoryPage() {
               if (e.target === e.currentTarget) setSelectedSession(null);
             }}
           >
-            <Card className="w-full max-w-5xl max-h-[92vh] flex flex-col p-4 sm:p-6 border border-zinc-800 bg-zinc-950 shadow-2xl overflow-hidden rounded-2xl">
+            <Card className="w-full max-w-5xl max-h-[92vh] flex flex-col p-4 sm:p-6 border border-zinc-800 bg-zinc-950 text-zinc-100 shadow-2xl overflow-hidden rounded-2xl">
               {/* Modal Header */}
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-zinc-800 flex-shrink-0">
                 <div className="flex items-center gap-3">
@@ -405,41 +405,47 @@ export default function HistoryPage() {
                   />
                 ) : (
                   <div className="space-y-3">
-                    <p className="text-xs font-bold text-foreground mb-2">
+                    <p className="text-xs font-bold uppercase tracking-wider text-zinc-300 mb-2">
                       Full Session Transcript
                     </p>
-                    {selectedSession.messages?.map((msg: any, idx: number) => (
-                      <div
-                        key={idx}
-                        className={`p-3.5 rounded-xl text-xs leading-relaxed border ${
-                          msg.role === "user"
-                            ? "bg-primary/5 border-primary/20 ml-6"
-                            : "bg-muted/40 border-border/60 mr-6"
-                        }`}
-                      >
-                        <div className="flex items-center gap-2 mb-1.5 font-semibold">
-                          <span>
-                            {msg.role === "user" ? "👤 Candidate" : "🤖 AI Interviewer"}
-                          </span>
-                          {msg.isQuestion && (
-                            <span className="text-[10px] px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-300 font-mono">
-                              Question
+                    {(!selectedSession.messages || selectedSession.messages.length === 0) ? (
+                      <p className="text-xs text-zinc-400 italic p-4 rounded-xl bg-zinc-900/70 border border-zinc-800">
+                        No transcript messages recorded for this session.
+                      </p>
+                    ) : (
+                      selectedSession.messages.map((msg: any, idx: number) => (
+                        <div
+                          key={idx}
+                          className={`p-3.5 rounded-xl text-xs leading-relaxed border ${
+                            msg.role === "user"
+                              ? "bg-blue-950/50 border-blue-500/30 ml-6"
+                              : "bg-zinc-900 border-zinc-800 mr-6"
+                          }`}
+                        >
+                          <div className="flex items-center gap-2 mb-1.5 font-semibold">
+                            <span className={msg.role === "user" ? "text-blue-300" : "text-emerald-300"}>
+                              {msg.role === "user" ? "👤 Candidate" : "🤖 AI Interviewer"}
                             </span>
-                          )}
-                          {msg.isFollowUp && (
-                            <span className="text-[10px] px-1.5 py-0.5 rounded bg-purple-500/20 text-purple-300 font-mono">
-                              Follow-Up
-                            </span>
-                          )}
-                          {msg.skipped && (
-                            <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 font-mono">
-                              Skipped
-                            </span>
-                          )}
+                            {msg.isQuestion && (
+                              <span className="text-[10px] px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-200 border border-zinc-700 font-mono">
+                                Question
+                              </span>
+                            )}
+                            {msg.isFollowUp && (
+                              <span className="text-[10px] px-1.5 py-0.5 rounded bg-purple-500/20 text-purple-200 border border-purple-500/30 font-mono">
+                                Follow-Up
+                              </span>
+                            )}
+                            {msg.skipped && (
+                              <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-200 border border-amber-500/30 font-mono">
+                                Skipped
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-zinc-100 whitespace-pre-wrap">{msg.content}</p>
                         </div>
-                        <p className="text-foreground whitespace-pre-wrap">{msg.content}</p>
-                      </div>
-                    ))}
+                      ))
+                    )}
                   </div>
                 )}
               </div>
