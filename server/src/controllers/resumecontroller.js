@@ -1,4 +1,5 @@
 const Groq = require("groq-sdk");
+const zlib = require("zlib");
 const { extractTextFromDOCX } = require("../utils/docx-extractor.js");
 const { saveReadinessSnapshot } = require("../services/readiness.service.js");
 
@@ -201,57 +202,187 @@ const SKILL_TAXONOMY = {
 const INVALID_RESUME_MESSAGE =
   "Unable to analyze this document. Please upload a valid resume containing sufficient information about your skills, education, projects, experience, or qualifications.";
 
+const NEEDS_OCR_MESSAGE =
+  "This PDF appears to be scanned or image-based. Running visual OCR in your browser to read it...";
+
 /**
- * Extracts raw text from PDF buffer using pdf-parse v2 first, then pdfjs-dist fallback.
+ * Normalizes spaced-out PDF header letters (e.g., "E D U C A T I O N" -> "EDUCATION")
+ * and cleans control characters / broken whitespace from PDF extraction.
+ */
+function normalizeExtractedText(rawText) {
+  if (!rawText || typeof rawText !== "string") return "";
+  return rawText
+    .replace(/\u0000/g, "")
+    .replace(/\r\n/g, "\n")
+    .replace(/\r/g, "\n")
+    .replace(/\b(?:[A-Z]\s+){3,}[A-Z]\b/g, (m) => m.replace(/\s+/g, ""))
+    .replace(/[ \t]{2,}/g, " ")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+/**
+ * Checks whether extracted text looks like readable natural text rather than raw PDF binary.
+ */
+function isReadableResumeText(text) {
+  if (!text || text.length < 30) return false;
+  const trimmed = text.trim();
+  if (/^%PDF-\d\.\d/i.test(trimmed)) return false;
+  if (/\/FlateDecode|\/Type\s*\/Catalog|endobj\s+xref/i.test(trimmed.slice(0, 800))) {
+    return false;
+  }
+  const readableChars = (trimmed.match(/[a-zA-Z0-9\s.,;:'"()\-/@+#&%]/g) || []).length;
+  return readableChars / trimmed.length >= 0.72;
+}
+
+/**
+ * Decodes literal PDF text strings `(Hello \050World\051)` and hex `<FEFF...>` strings.
+ */
+function decodePDFStringLiteral(str) {
+  return str
+    .replace(/\\([()\\])/g, "$1")
+    .replace(/\\n/g, "\n")
+    .replace(/\\r/g, " ")
+    .replace(/\\t/g, " ")
+    .replace(/\\b/g, "")
+    .replace(/\\f/g, " ")
+    .replace(/\\([0-7]{1,3})/g, (_, oct) => String.fromCharCode(parseInt(oct, 8)));
+}
+
+function decodePDFHexString(hex) {
+  const clean = hex.replace(/\s+/g, "");
+  if (clean.length < 2) return "";
+  if (clean.toUpperCase().startsWith("FEFF")) {
+    let out = "";
+    for (let i = 4; i + 3 < clean.length; i += 4) {
+      out += String.fromCharCode(parseInt(clean.slice(i, i + 4), 16));
+    }
+    return out;
+  }
+  let out = "";
+  for (let i = 0; i + 1 < clean.length; i += 2) {
+    const code = parseInt(clean.slice(i, i + 2), 16);
+    if ((code >= 32 && code <= 126) || code === 10 || code === 13 || code === 9) {
+      out += String.fromCharCode(code);
+    }
+  }
+  return out;
+}
+
+function extractTextTokensFromContentStream(streamText) {
+  const chunks = [];
+  const btBlocks = streamText.match(/BT[\s\S]*?ET/g) || [streamText];
+
+  for (const block of btBlocks) {
+    let lineText = "";
+    // Match TJ arrays `[...]` or single literal `(...) Tj` / hex `<...> Tj`
+    const opRegex = /\[([^\]]*)\]\s*TJ|\(((?:\\.|[^\\)])*)\)\s*(?:Tj|'|")|<([0-9a-fA-F\s]+)>\s*Tj/g;
+    let match;
+    while ((match = opRegex.exec(block)) !== null) {
+      if (match[1] !== undefined) {
+        const innerRegex = /\(((?:\\.|[^\\)])*)\)|<([0-9a-fA-F\s]+)>/g;
+        let inner;
+        while ((inner = innerRegex.exec(match[1])) !== null) {
+          if (inner[1] !== undefined) lineText += decodePDFStringLiteral(inner[1]);
+          else if (inner[2] !== undefined) lineText += decodePDFHexString(inner[2]);
+        }
+        lineText += " ";
+      } else if (match[2] !== undefined) {
+        lineText += decodePDFStringLiteral(match[2]) + " ";
+      } else if (match[3] !== undefined) {
+        lineText += decodePDFHexString(match[3]) + " ";
+      }
+    }
+    if (lineText.trim()) chunks.push(lineText.trim());
+  }
+
+  return chunks.join("\n");
+}
+
+/**
+ * Pure-Node zero-worker PDF stream extractor (inflates FlateDecode streams via zlib).
+ * Works reliably inside serverless runtimes (e.g. Vercel Lambda) even if worker modules fail.
+ */
+function extractTextFromPDFStreams(buffer) {
+  const rawLatin1 = buffer.toString("latin1");
+  const collected = [];
+  const streamRegex = /stream\r?\n([\s\S]*?)\r?\nendstream/g;
+  let match;
+
+  while ((match = streamRegex.exec(rawLatin1)) !== null) {
+    const streamRaw = match[1];
+    if (!streamRaw || streamRaw.length < 10) continue;
+
+    const streamBuf = Buffer.from(streamRaw, "latin1");
+    let decoded = "";
+    try {
+      decoded = zlib.inflateSync(streamBuf).toString("latin1");
+    } catch {
+      try {
+        decoded = zlib.inflateRawSync(streamBuf).toString("latin1");
+      } catch {
+        decoded = streamRaw;
+      }
+    }
+
+    if (decoded.includes("BT") || decoded.includes("Tj") || decoded.includes("TJ")) {
+      const txt = extractTextTokensFromContentStream(decoded);
+      if (txt && txt.trim().length > 2) {
+        collected.push(txt);
+      }
+    }
+  }
+
+  // Fallback directly on whole file if BT..ET blocks aren't inside compressed streams
+  if (collected.join("\n").trim().length < 40) {
+    const directTxt = extractTextTokensFromContentStream(rawLatin1);
+    if (directTxt && directTxt.trim().length > 20) {
+      collected.push(directTxt);
+    }
+  }
+
+  return normalizeExtractedText(collected.join("\n"));
+}
+
+/**
+ * Extracts raw text from PDF buffer using pdf-parse v2 first, then pure-Node zlib stream fallback.
  */
 async function extractTextFromPDF(buffer) {
-  // Strategy 1: pdf-parse v2 (Pure JavaScript, fast & reliable)
+  // Strategy 1: pdf-parse v2 (Pure JS / pdfjs-dist v5)
   try {
     const { PDFParse } = require("pdf-parse");
     if (PDFParse) {
       const parser = new PDFParse({ data: buffer });
       const res = await parser.getText();
       await parser.destroy();
-      if (res && res.text && res.text.trim().length > 30) {
-        return res.text;
+      const cleaned = normalizeExtractedText(res?.text || "");
+      if (cleaned.length > 30 && isReadableResumeText(cleaned)) {
+        return cleaned;
       }
     }
   } catch (parseErr) {
     console.warn("PDFParse v2 notice:", parseErr.message);
   }
 
-  // Strategy 2: pdfjs-dist fallback
+  // Strategy 2: Zero-dependency pure Node zlib FlateDecode stream parser (serverless-safe)
   try {
-    const pdfjslib = require("pdfjs-dist/legacy/build/pdf.js");
-    const uint8Array = new Uint8Array(buffer);
-    const loadingTask = pdfjslib.getDocument({
-      data: uint8Array,
-      useSystemFonts: true,
-      disableFontFace: true,
-      isEvalSupported: false,
-    });
-    const pdf = await loadingTask.promise;
-    let textContent = "";
-    for (let i = 1; i <= pdf.numPages; i++) {
-      const page = await pdf.getPage(i);
-      const content = await page.getTextContent();
-      const strings = content.items.map((item) => item.str);
-      textContent += strings.join(" ") + "\n";
+    const streamText = extractTextFromPDFStreams(buffer);
+    if (streamText.length > 30 && isReadableResumeText(streamText)) {
+      return streamText;
     }
-    if (textContent.trim().length > 30) {
-      return textContent;
-    }
-  } catch (pdfjsErr) {
-    console.warn("pdfjs-dist extraction notice:", pdfjsErr.message);
+  } catch (streamErr) {
+    console.warn("PDF stream extraction notice:", streamErr.message);
   }
 
-  // Strategy 3: raw text fallback
+  // Strategy 3: Plain text fallback ONLY if file is not binary PDF markup
   const rawText = buffer.toString("utf-8");
-  if (rawText && rawText.trim().length > 50) {
-    return rawText;
+  if (rawText && isReadableResumeText(rawText)) {
+    return normalizeExtractedText(rawText);
   }
 
-  throw new Error("Unable to extract text from PDF document.");
+  const err = new Error(NEEDS_OCR_MESSAGE);
+  err.code = "NEEDS_OCR";
+  throw err;
 }
 
 /**
@@ -301,13 +432,13 @@ function validateResumeText(text) {
     return false;
   }
 
-  const cleaned = text.trim();
+  const cleaned = normalizeExtractedText(text);
   const textLength = cleaned.length;
-  if (textLength < 50) {
+  if (textLength < 40 || !isReadableResumeText(cleaned)) {
     console.log("=== RESUME VALIDATION DEBUG ===");
     console.log("Extracted text length:", textLength);
     console.log("Validation result: REJECTED");
-    console.log("Exact reason for rejection: Document text length is too short (< 50 characters)");
+    console.log("Exact reason for rejection: Document text length too short or binary/unreadable");
     console.log("===============================");
     return false;
   }
@@ -315,39 +446,53 @@ function validateResumeText(text) {
   const lower = cleaned.toLowerCase();
   const lines = cleaned.split("\n").map((l) => l.trim()).filter((l) => l.length > 0);
 
-  // Detect sections using heading regex
-  const headingRegex = /^(objective|summary|profile|about me|education|academics|academic background|skills|technical skills|technologies|programming|projects|key projects|academic projects|internship|internships|experience|work experience|employment|certifications|certificates|activities|achievements|awards)[\s:]*$/i;
+  // Detect sections using flexible heading regex (allows leading bullets, trailing colons, combined headers)
+  const headingRegex = /^(?:[•\-\*▪►●]\s*)?(?:professional\s+|career\s+|academic\s+|technical\s+|personal\s+|key\s+|work\s+|internship\s+|extra[- ]?curricular\s+)?(objective|summary|profile|about me|education|academics|academic background|qualifications|skills|competencies|technologies|tech stack|programming|projects?|internship|internships|experience|employment|certifications?|certificates?|courses|activities|achievements|awards|languages|publications|interests)[\s:&\-]*$/i;
   const detectedSections = [];
   lines.forEach((l) => {
     if (headingRegex.test(l)) detectedSections.push(l);
   });
 
+  // Check matches across the full skill taxonomy
+  let taxonomySkillCount = 0;
+  for (const skillList of Object.values(SKILL_TAXONOMY)) {
+    for (const item of skillList) {
+      if (containsSkill(lower, cleaned, item)) {
+        taxonomySkillCount++;
+      }
+    }
+  }
+
   // Major categories evidence
   const hasEdu =
-    detectedSections.some((s) => /education|academic/i.test(s)) ||
-    /\b(education|academics|degree|university|college|institute|b\.e|b\.tech|bachelor|master|puc|cgpa|gpa|coursework)\b/i.test(lower);
+    detectedSections.some((s) => /education|academic|qualification/i.test(s)) ||
+    /\b(education|academics|degree|university|college|institute|school|b\.?e\.?|b\.?tech|m\.?tech|b\.?sc|m\.?sc|bca|mca|b\.?com|bba|mba|bachelor|master|diploma|puc|10th|12th|sslc|hsc|cbse|icse|vtu|cgpa|sgpa|gpa|coursework|graduation|engineering)\b/i.test(lower);
 
   const hasSkills =
-    detectedSections.some((s) => /skills|technologies|programming/i.test(s)) ||
-    /\b(technical skills|programming languages|web technologies|database skills)\b/i.test(lower) ||
-    (lower.match(/\b(python|java|javascript|typescript|c\+\+|html|css|sql|mongodb|mysql|react|node)\b/g) || []).length >= 2;
+    detectedSections.some((s) => /skills|technologies|tech stack|programming|competencies|languages/i.test(s)) ||
+    /\b(skills|technical skills|core competencies|tech stack|programming languages|web technologies|database skills|frameworks|tools)\b/i.test(lower) ||
+    taxonomySkillCount >= 2;
 
   const hasProj =
-    detectedSections.some((s) => /projects/i.test(s)) ||
-    /\b(projects|academic projects|personal projects|mini project|final year project)\b/i.test(lower) ||
-    /\b(chatbot|attendance system|traffic management|application|web app)\b/i.test(lower);
+    detectedSections.some((s) => /projects?/i.test(s)) ||
+    /\b(projects?|academic projects?|personal projects?|mini project|major project|final year project|capstone)\b/i.test(lower) ||
+    (/\b(developed|built|implemented|designed|architected)\b/i.test(lower) && taxonomySkillCount >= 1);
 
   const hasExpOrIntern =
-    detectedSections.some((s) => /internship|experience/i.test(s)) ||
-    /\b(internship|intern|work experience|employment|trainee|edu-versity)\b/i.test(lower);
+    detectedSections.some((s) => /internship|experience|employment/i.test(s)) ||
+    /\b(internship|intern|experience|employment|trainee|apprentice|software engineer|developer|analyst|consultant|responsibilities)\b/i.test(lower);
 
   const hasCertsOrActivities =
-    detectedSections.some((s) => /certifications|activities|achievements/i.test(s)) ||
-    /\b(certifications|certificates|certified|hackathon|activities|workshops|awards)\b/i.test(lower);
+    detectedSections.some((s) => /certifications?|certificates?|courses|activities|achievements|awards/i.test(s)) ||
+    /\b(certifications?|certificates?|certified|hackathon|activities|workshops?|awards?|achievements?|coursera|udemy|nptel|leetcode|hackerrank)\b/i.test(lower);
+
+  const hasSummaryOrProfile =
+    detectedSections.some((s) => /objective|summary|profile|about me/i.test(s)) ||
+    /\b(career objective|professional summary|about me|curriculum vitae|resume)\b/i.test(lower);
 
   const hasContact =
     /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/.test(cleaned) ||
-    /(?:\+?91[\s-]?)?[6-9]\d{9}|\+?\d{1,3}[-.\s]?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}/.test(cleaned) ||
+    /(?:\+?91[\s-]?)?[6-9]\d{4}[\s-]?\d{5}|\+?\d{1,3}[-.\s]?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}/.test(cleaned) ||
     /linkedin\.com|github\.com/i.test(cleaned);
 
   const matchedCategories = [];
@@ -359,18 +504,23 @@ function validateResumeText(text) {
 
   const validationScore = Math.min(100, matchedCategories.length * 20 + (hasContact ? 15 : 0));
 
-  // Accept if candidate has at least 2 major categories, or 1 major category + contact info
-  const isValid = matchedCategories.length >= 2 || (matchedCategories.length >= 1 && hasContact);
+  // Accept if 2+ categories, or 1+ category with contact/summary/sufficient resume prose
+  const isValid =
+    matchedCategories.length >= 2 ||
+    (matchedCategories.length >= 1 && (hasContact || hasSummaryOrProfile || textLength >= 150)) ||
+    (taxonomySkillCount >= 3 && hasContact);
+
   const rejectionReason = isValid
     ? null
     : `Insufficient resume categories detected (matched ${matchedCategories.length} categories: [${matchedCategories.join(
         ", "
-      )}], minimum 2 required).`;
+      )}], skills: ${taxonomySkillCount}).`;
 
   console.log("=== RESUME VALIDATION DEBUG ===");
   console.log("Extracted text length:", textLength);
   console.log("Detected sections:", detectedSections);
   console.log("Major categories matched:", matchedCategories);
+  console.log("Taxonomy skills count:", taxonomySkillCount);
   console.log("Contact info present:", hasContact);
   console.log("Validation score:", validationScore);
   console.log("Validation result:", isValid ? "ACCEPTED" : "REJECTED");
@@ -405,35 +555,46 @@ function containsSkill(textLower, rawText, skillItem) {
  * Generates 100% dynamic, evidence-based analysis strictly from actual content.
  */
 function performDeterministicAnalysis(rawText) {
-  const text = rawText.replace(/\r\n/g, "\n");
+  const text = normalizeExtractedText(rawText);
   const lower = text.toLowerCase();
   const lines = text.split("\n").map((l) => l.trim()).filter((l) => l.length > 0);
 
   // 1. Candidate Info Extraction
   const emailMatch = text.match(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/);
-  const phoneMatch = text.match(/(?:\+?91[\s-]?)?[6-9]\d{9}|\+?\d{1,3}[-.\s]?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}|\+?\d{1,3}\s*\d{10}/);
+  const phoneMatch = text.match(
+    /(?:\+?91[\s-]?)?[6-9]\d{4}[\s-]?\d{5}|\+?\d{1,3}[-.\s]?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}/
+  );
   const linkedinMatch = text.match(/(?:https?:\/\/)?(?:www\.)?linkedin\.com\/(?:in\/)?([a-zA-Z0-9_-]+)/i);
   const githubMatch = text.match(/(?:https?:\/\/)?(?:www\.)?github\.com\/([a-zA-Z0-9_-]+)/i);
   const portfolioMatch = text.match(/(?:https?:\/\/)?(?:www\.)?([a-zA-Z0-9-]+\.(?:io|dev|me|vercel\.app|netlify\.app))/i);
 
-  // Candidate Name extraction from top lines
+  // Candidate Name extraction from top lines (handles inline separators & ALL-CAPS names)
   let candidateName = "";
-  for (let i = 0; i < Math.min(5, lines.length); i++) {
-    const line = lines[i];
+  for (let i = 0; i < Math.min(8, lines.length); i++) {
+    const firstChunk = lines[i].split(/[|•·]/)[0].trim();
+    const cleanedLine = firstChunk
+      .replace(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g, "")
+      .replace(/(?:\+?91[\s-]?)?[6-9]\d{4}[\s-]?\d{5}/g, "")
+      .trim();
+
     if (
-      line.length >= 2 &&
-      line.length <= 40 &&
-      !line.includes("@") &&
-      !line.includes("http") &&
-      !line.includes(".com") &&
-      !line.includes("+91") &&
-      !/^(objective|summary|resume|cv|contact|education|skills|projects|degree)/i.test(line) &&
-      /^[a-zA-Z\s.'-]+$/.test(line)
+      cleanedLine.length >= 2 &&
+      cleanedLine.length <= 45 &&
+      !cleanedLine.includes("http") &&
+      !cleanedLine.includes(".com") &&
+      !/^(objective|summary|resume|curriculum vitae|cv|contact|education|skills|projects|degree|portfolio|phone|email)/i.test(
+        cleanedLine
+      ) &&
+      /^[a-zA-Z\s.'-]+$/.test(cleanedLine) &&
+      cleanedLine.split(/\s+/).length <= 4
     ) {
-      if (line === line.toUpperCase() && line.length > 2) {
-        candidateName = line.charAt(0) + line.slice(1).toLowerCase();
+      if (cleanedLine === cleanedLine.toUpperCase() && cleanedLine.length > 2) {
+        candidateName = cleanedLine
+          .split(/\s+/)
+          .map((w) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase())
+          .join(" ");
       } else {
-        candidateName = line;
+        candidateName = cleanedLine;
       }
       break;
     }
@@ -555,14 +716,14 @@ function performDeterministicAnalysis(rawText) {
 
   // 4. Section Splitting & Extraction
   const sectionKeywords = [
-    { key: "objective", regex: /^(objective|summary|profile|about me)[\s:]*$/i },
-    { key: "education", regex: /^(education|academics|academic background|academic qualifications)[\s:]*$/i },
-    { key: "skills", regex: /^(skills|technical skills|technologies|programming skills)[\s:]*$/i },
-    { key: "projects", regex: /^(projects|academic projects|key projects|personal projects)[\s:]*$/i },
-    { key: "internship", regex: /^(internship|internships)[\s:]*$/i },
-    { key: "experience", regex: /^(experience|work experience|employment history|work history)[\s:]*$/i },
-    { key: "certifications", regex: /^(certifications|certificates|licenses)[\s:]*$/i },
-    { key: "activities", regex: /^(activities|achievements|awards|extracurricular)[\s:]*$/i },
+    { key: "objective", regex: /^(?:[•\-\*▪]\s*)?(?:career\s+|professional\s+)?(objective|summary|profile|about me)[\s:&\-]*$/i },
+    { key: "education", regex: /^(?:[•\-\*▪]\s*)?(?:academic\s+)?(education|academics|academic background|academic qualifications|educational qualifications)[\s:&\-]*$/i },
+    { key: "skills", regex: /^(?:[•\-\*▪]\s*)?(?:technical\s+|core\s+|key\s+)?(skills|competencies|technologies|tech stack|programming skills|skills summary)[\s:&\-]*$/i },
+    { key: "projects", regex: /^(?:[•\-\*▪]\s*)?(?:academic\s+|key\s+|personal\s+|major\s+)?(projects?|projects?\s*&\s*work)[\s:&\-]*$/i },
+    { key: "internship", regex: /^(?:[•\-\*▪]\s*)?(internships?|internship experience|industrial training)[\s:&\-]*$/i },
+    { key: "experience", regex: /^(?:[•\-\*▪]\s*)?(?:work\s+|professional\s+)?(experience|employment history|work history)[\s:&\-]*$/i },
+    { key: "certifications", regex: /^(?:[•\-\*▪]\s*)?(?:courses?\s*&\s*)?(certifications?|certificates?|licenses?|certifications?\s*&\s*courses?)[\s:&\-]*$/i },
+    { key: "activities", regex: /^(?:[•\-\*▪]\s*)?(activities|achievements|awards|honors|extracurricular(?:\s+activities)?)[\s:&\-]*$/i },
   ];
 
   const sectionPositions = [];
@@ -592,21 +753,25 @@ function performDeterministicAnalysis(rawText) {
   const certsText = getSectionContent("certifications");
   const activitiesText = getSectionContent("activities");
 
-  // Extract Education (supports pipe table format and bullet format)
+  // Extract Education (supports pipe table, multi-line degree+college, and inline format)
   const educationList = [];
   const eduLines = educationText ? educationText.split("\n").map((l) => l.trim()).filter((l) => l.length > 2) : [];
-  for (const l of eduLines) {
-    if (/^degree\s*\|\s*institute/i.test(l)) continue; // skip header
+  const degreePattern = /\b(b\.?tech|b\.?e\.?|m\.?tech|m\.?e\.?|b\.?sc|m\.?sc|bca|mca|b\.?com|bba|mba|bachelor|master|diploma|puc|12th|10th|class\s*x(?:ii)?|sslc|hsc|high school|higher secondary|senior secondary)\b/i;
+  const instPattern = /\b(university|college|institute|school|academy|polytechnic|vtu|iit|nit|iiit)\b/i;
+
+  for (let i = 0; i < eduLines.length; i++) {
+    const l = eduLines[i];
+    if (/^degree\s*\|\s*institute/i.test(l)) continue;
     if (l.includes("|")) {
       const parts = l.split("|").map((p) => p.trim());
       if (parts.length >= 2) {
         const deg = parts[0];
         const inst = parts[1];
         const details = parts[2] || "";
-        const yrMatch = details.match(/\b(20\d{2})\b/);
-        const gpaMatch = details.match(/(?:cgpa\s*[\d.]+|\b\d+%\b)/i);
+        const yrMatch = (details + " " + l).match(/\b(20\d{2})\b/);
+        const gpaMatch = (details + " " + l).match(/(?:(?:cgpa|sgpa|gpa)[:\s]*[\d.]+|\b\d+(?:\.\d+)?%\b)/i);
         educationList.push({
-          degree: deg + (details.includes("ISE") ? " (ISE)" : details.includes("PCMB") ? " (PCMB)" : details.includes("ICSE") ? " (ICSE)" : ""),
+          degree: deg,
           institution: inst,
           year: yrMatch ? yrMatch[1] : "Completed",
           gpa: gpaMatch ? gpaMatch[0] : undefined,
@@ -614,42 +779,61 @@ function performDeterministicAnalysis(rawText) {
         continue;
       }
     }
-    if (/b\.tech|b\.e|bachelor|master|m\.tech|mca|bca|diploma|puc|10th|high school/i.test(l)) {
+    if (degreePattern.test(l)) {
+      const nextLine = eduLines[i + 1] || "";
+      const combined = `${l} ${nextLine}`;
+      let institution = "Higher Education Institution";
+      if (instPattern.test(l)) {
+        const splitDash = l.split(/[-–—]/);
+        institution = splitDash.length > 1 ? splitDash[1].trim() : l;
+      } else if (nextLine && !degreePattern.test(nextLine) && (instPattern.test(nextLine) || nextLine.length < 90)) {
+        institution = nextLine.replace(/\|.*$/, "").trim();
+      }
+      const yrMatch = combined.match(/\b(20\d{2}(?:\s*[-–]\s*(?:20\d{2}|present))?)\b/i);
+      const gpaMatch = combined.match(/(?:(?:cgpa|sgpa|gpa)[:\s]*[\d.]+(?:\/\d+)?|\b\d{2}(?:\.\d+)?%\b)/i);
       educationList.push({
-        degree: l,
-        institution: "Higher Education Institution",
-        year: l.match(/\b(20\d{2})\b/)?.[1] || "Completed",
+        degree: l.split(/[-–—|]/)[0].trim(),
+        institution,
+        year: yrMatch ? yrMatch[1] : "Completed",
+        gpa: gpaMatch ? gpaMatch[0] : undefined,
       });
     }
   }
 
   if (educationList.length === 0) {
-    const degreeMatch = text.match(/(b\.tech|b\.e\.|bachelor of [a-zA-Z\s]+|master of [a-zA-Z\s]+|diploma in [a-zA-Z\s]+)/i);
+    const degreeMatch = text.match(
+      /(b\.?tech|b\.?e\.?|m\.?tech|b\.?sc|bca|mca|bachelor of [a-zA-Z\s]+|master of [a-zA-Z\s]+|diploma in [a-zA-Z\s]+)/i
+    );
     if (degreeMatch) {
+      const instMatch = text.match(/([A-Z][A-Za-z&.,'\s]{2,55}(?:University|Institute of Technology|Engineering College|College|Institute))/);
       educationList.push({
         degree: degreeMatch[0].trim(),
-        institution: "Higher Education Institution",
+        institution: instMatch ? instMatch[1].trim() : "Higher Education Institution",
         year: detectedGradYear ? `${detectedGradYear}` : "Completed",
       });
     }
   }
 
-  // Extract Projects (supports numbered items e.g. 1.AI Health Chatbot)
+  // Extract Projects (supports numbered items, Title | Tech, Title - Tech, and bulleted descriptions)
   const projectsList = [];
   if (projectsText) {
     const pLines = projectsText.split("\n").map((l) => l.trim()).filter((l) => l.length > 0);
     let currentProj = null;
 
     for (const pl of pLines) {
-      const isNumberedOrHeader =
-        /^\d+\.\s*/.test(pl) ||
-        (!/^[•\-\*\u2022\u25E6]|\d+\.\s/.test(pl) && pl.length < 50 && !pl.includes("efficiently") && !pl.includes("monitoring"));
+      const isBullet = /^[•\-\*\u2022\u25E6▪]\s*/.test(pl);
+      const isNumbered = /^\d+\.\s*/.test(pl);
+      const looksLikeProjectHeading =
+        isNumbered ||
+        (!isBullet && pl.length <= 90 && (!/[.!?]$/.test(pl) || pl.includes("|") || pl.includes("—") || pl.includes(":")));
 
-      if (isNumberedOrHeader && pl.length < 75) {
+      if (looksLikeProjectHeading) {
         if (currentProj && currentProj.title) {
           projectsList.push(currentProj);
         }
-        const cleanedTitle = pl.replace(/^\d+\.\s*/, "").trim();
+        const rawHeading = pl.replace(/^\d+\.\s*/, "").trim();
+        const headingParts = rawHeading.split(/\s*[|—]\s*/);
+        const cleanedTitle = headingParts[0].replace(/:$/, "").trim();
         const techInTitle = allSkillsList.filter((s) => {
           if (s === "C") {
             return /(?:^|[,\s:/])C(?:[,\s:/]|$)/.test(pl);
@@ -660,12 +844,13 @@ function performDeterministicAnalysis(rawText) {
 
         currentProj = {
           title: cleanedTitle,
-          description: "",
+          description: headingParts[1] ? headingParts.slice(1).join(" · ") : "",
           technologies: techInTitle,
         };
       } else if (currentProj) {
-        if (pl.includes("|")) {
-          const parts = pl.split("|").map((p) => p.trim());
+        const cleanDescLine = pl.replace(/^[•\-\*\u2022\u25E6▪]\s*/, "").trim();
+        if (cleanDescLine.includes("|")) {
+          const parts = cleanDescLine.split("|").map((p) => p.trim());
           currentProj.description += (currentProj.description ? " " : "") + parts[0];
           if (parts[1]) {
             const rawTechTokens = parts[1].split(/[,\s]+/).map((t) => t.trim());
@@ -676,15 +861,15 @@ function performDeterministicAnalysis(rawText) {
             }
           }
         } else {
-          currentProj.description += (currentProj.description ? " " : "") + pl;
+          currentProj.description += (currentProj.description ? " " : "") + cleanDescLine;
         }
 
         const techInDesc = allSkillsList.filter((s) => {
           if (s === "C") {
-            return /(?:^|[,\s:/])C(?:[,\s:/]|$)/.test(pl);
+            return /(?:^|[,\s:/])C(?:[,\s:/]|$)/.test(cleanDescLine);
           }
           const escaped = s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-          return new RegExp(`(?:^|[^a-zA-Z0-9_#+])${escaped}(?:$|[^a-zA-Z0-9_#+])`, "i").test(pl);
+          return new RegExp(`(?:^|[^a-zA-Z0-9_#+])${escaped}(?:$|[^a-zA-Z0-9_#+])`, "i").test(cleanDescLine);
         });
         for (const t of techInDesc) {
           if (!currentProj.technologies.includes(t)) {
@@ -787,9 +972,27 @@ function performDeterministicAnalysis(rawText) {
           year: cleaned.match(/\b(20\d{2})\b/)?.[1] || "Completed",
         });
       } else {
+        const inferIssuer = (txt) => {
+          const issuers = [
+            [/aws|amazon/i, "Amazon Web Services"],
+            [/google/i, "Google"],
+            [/microsoft|azure/i, "Microsoft"],
+            [/meta\b/i, "Meta"],
+            [/infosys/i, "Infosys Springboard"],
+            [/coursera/i, "Coursera"],
+            [/udemy/i, "Udemy"],
+            [/nptel/i, "NPTEL"],
+            [/hackerrank/i, "HackerRank"],
+            [/oracle/i, "Oracle"],
+            [/cisco/i, "Cisco"],
+            [/freecodecamp/i, "freeCodeCamp"],
+          ];
+          const found = issuers.find(([re]) => re.test(txt));
+          return found ? found[1] : "Certification Authority";
+        };
         certificationsList.push({
           name: cleaned,
-          issuer: cleaned.includes("AWS") ? "Amazon Web Services" : cleaned.includes("Infosys") ? "Infosys Springboard" : "Certification Authority",
+          issuer: inferIssuer(cleaned),
           year: cleaned.match(/\b(20\d{2})\b/)?.[1] || "Completed",
         });
       }
@@ -986,7 +1189,10 @@ function performDeterministicAnalysis(rawText) {
  */
 const analyzeResume = async (req, res) => {
   try {
-    if (!req.file) {
+    const clientOcrText =
+      typeof req.body?.ocrText === "string" ? req.body.ocrText.trim() : "";
+
+    if (!req.file && !clientOcrText) {
       return res.status(400).json({
         error: "No file uploaded. Please upload a resume file (PDF, DOCX, or TXT).",
         message: "No file uploaded. Please upload a resume file (PDF, DOCX, or TXT).",
@@ -994,14 +1200,25 @@ const analyzeResume = async (req, res) => {
     }
 
     let resumeText = "";
-    try {
-      resumeText = await extractTextFromFile(req.file);
-    } catch (extractionError) {
-      console.error("Text extraction failed:", extractionError.message);
-      return res.status(400).json({
-        error: INVALID_RESUME_MESSAGE,
-        message: INVALID_RESUME_MESSAGE,
-      });
+    if (clientOcrText.length >= 40) {
+      resumeText = normalizeExtractedText(clientOcrText);
+    } else {
+      try {
+        resumeText = await extractTextFromFile(req.file);
+      } catch (extractionError) {
+        console.error("Text extraction failed:", extractionError.message);
+        if (extractionError.code === "NEEDS_OCR") {
+          return res.status(422).json({
+            code: "NEEDS_OCR",
+            error: NEEDS_OCR_MESSAGE,
+            message: NEEDS_OCR_MESSAGE,
+          });
+        }
+        return res.status(400).json({
+          error: INVALID_RESUME_MESSAGE,
+          message: INVALID_RESUME_MESSAGE,
+        });
+      }
     }
 
     // Validate if document is a genuine resume
@@ -1159,7 +1376,7 @@ JSON Schema:
                 { userId: req.userId },
                 {
                   userId: req.userId,
-                  fileName: req.file?.originalname || "resume.pdf",
+                  fileName: req.file?.originalname || req.body?.fileName || "resume.pdf",
                   resumeScore: parsed.resumeQuality?.overallScore || 0,
                   skills: parsed.skillsDetected || [],
                   categorizedSkills: parsed.skills || {},
@@ -1207,7 +1424,7 @@ JSON Schema:
           { userId: req.userId },
           {
             userId: req.userId,
-            fileName: req.file?.originalname || "resume.pdf",
+            fileName: req.file?.originalname || req.body?.fileName || "resume.pdf",
             resumeScore: analysis.resumeQuality?.overallScore || 0,
             skills: analysis.skillsDetected || [],
             categorizedSkills: analysis.skills || {},

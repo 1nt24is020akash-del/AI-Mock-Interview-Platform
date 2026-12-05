@@ -7,6 +7,7 @@ import axiosInstance from "@/lib/axios";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useRef, useState } from "react";
 import ReadinessDashboard from "@/components/readiness/ReadinessDashboard";
+import { extractTextFromPdfClient } from "@/lib/pdfOcr";
 
 import {
   CheckCircle2,
@@ -166,6 +167,7 @@ function ResumePanel({
   const [error, setError] = useState<string | null>(null);
   const [step, setStep] = useState<"upload" | "analyzing" | "results">("upload");
   const [analyzingStep, setAnalyzingStep] = useState(0);
+  const [ocrStatus, setOcrStatus] = useState<string | null>(null);
   const [activeSkillCategory, setActiveSkillCategory] = useState<string>("all");
   const [showAtsBreakdown, setShowAtsBreakdown] = useState(false);
 
@@ -208,6 +210,7 @@ function ResumePanel({
     if (!file) return;
     setStep("analyzing");
     setError(null);
+    setOcrStatus(null);
     let idx = 0;
     const interval = setInterval(() => {
       idx = (idx + 1) % analyzingSteps.length;
@@ -223,14 +226,38 @@ function ResumePanel({
       setAnalysis(data.analysis);
       setStep("results");
     } catch (err: any) {
+      const status = err?.response?.status;
+      const errCode = err?.response?.data?.code;
+      const isPdf = file.name.toLowerCase().endsWith(".pdf") || file.type.includes("pdf");
+
+      if (isPdf && (errCode === "NEEDS_OCR" || status === 422 || status === 400)) {
+        try {
+          setOcrStatus("Scanning PDF pages in your browser...");
+          const extractedText = await extractTextFromPdfClient(file, (msg) => setOcrStatus(msg));
+          if (extractedText && extractedText.trim().length >= 40) {
+            setOcrStatus("Extracting skills, education & projects...");
+            const { data } = await axiosInstance.post("/api/resume/analyze", {
+              ocrText: extractedText,
+              fileName: file.name,
+            });
+            setAnalysis(data.analysis);
+            setStep("results");
+            return;
+          }
+        } catch (ocrErr) {
+          console.warn("Browser PDF/OCR fallback error:", ocrErr);
+        }
+      }
+
       setError(
         err?.response?.data?.error ||
-        err?.response?.data?.message ||
-        "Unable to analyze this document. Please upload a valid resume containing sufficient information about your skills, education, projects, experience, or qualifications."
+          err?.response?.data?.message ||
+          "Unable to analyze this document. Please upload a valid resume containing sufficient information about your skills, education, projects, experience, or qualifications."
       );
       setStep("upload");
     } finally {
       clearInterval(interval);
+      setOcrStatus(null);
     }
   };
 
@@ -445,7 +472,7 @@ function ResumePanel({
                 Analyzing Your Resume
               </p>
               <p className="text-xs text-primary font-medium transition-all duration-300">
-                {analyzingSteps[analyzingStep]}
+                {ocrStatus || analyzingSteps[analyzingStep]}
               </p>
             </div>
             <div className="w-72 bg-muted rounded-full h-2 overflow-hidden border border-border/50">
