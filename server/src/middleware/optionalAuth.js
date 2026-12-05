@@ -1,4 +1,5 @@
 const jwt = require("jsonwebtoken");
+const { JWT_SECRET } = require("../config/jwt.js");
 
 /**
  * Optional authentication middleware.
@@ -14,8 +15,7 @@ const optionalProtect = (req, res, next) => {
 
   try {
     const token = header.split(" ")[1];
-    const jwtSecret = process.env.JWT_SECRET || "supersecretjwtkey_ai_assistant_2026";
-    const decoded = jwt.verify(token, jwtSecret);
+    const decoded = jwt.verify(token, JWT_SECRET);
     req.userId = decoded.userId;
     next();
   } catch (err) {

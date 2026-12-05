@@ -153,7 +153,7 @@ async function runDay3Tests() {
     { upsert: true, new: true }
   );
 
-  const jwtSecret = process.env.JWT_SECRET || "supersecretjwtkey_ai_assistant_2026";
+  const jwtSecret = process.env.JWT_SECRET || "ai_mock_interview_super_secret_jwt_key_2026";
   const tokenCandidate = jwt.sign({ userId: testCandidate._id }, jwtSecret, { expiresIn: "1h" });
 
   // Clean previous roadmaps

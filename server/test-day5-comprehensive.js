@@ -297,7 +297,7 @@ async function runDay5TestingSuite() {
   await new Promise((resolve) => server.listen(0, resolve));
   const port = server.address().port;
 
-  const jwtSecret = process.env.JWT_SECRET || "supersecretjwtkey_ai_assistant_2026";
+  const jwtSecret = process.env.JWT_SECRET || "ai_mock_interview_super_secret_jwt_key_2026";
   const token = jwt.sign({ userId: candidateHistoryUser._id }, jwtSecret, { expiresIn: "1h" });
 
   async function apiCall(method, path, body = null, authToken = null) {

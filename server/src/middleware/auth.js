@@ -1,4 +1,5 @@
 const jwt = require('jsonwebtoken');
+const { JWT_SECRET } = require('../config/jwt.js');
 
 const protect = (req, res, next) => {
   const header = req.headers.authorization;
@@ -9,8 +10,7 @@ const protect = (req, res, next) => {
 
   try {
     const token = header.split(' ')[1];
-    const jwtSecret = process.env.JWT_SECRET || 'ai_mock_interview_super_secret_jwt_key_2026';
-    const decoded = jwt.verify(token, jwtSecret);
+    const decoded = jwt.verify(token, JWT_SECRET);
     req.userId = decoded.userId;
     next();
   } catch (err) {
