@@ -10,6 +10,33 @@ export interface DeviceVerificationResult {
   allLive: boolean;
 }
 
+function detectMobileDevice(): boolean {
+  if (typeof navigator === "undefined") return false;
+  const uaMobile = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini|Mobile/i.test(
+    navigator.userAgent
+  );
+  const coarsePointer =
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(pointer: coarse)").matches &&
+    window.innerWidth <= 1024;
+  return uaMobile || coarsePointer;
+}
+
+function detectScreenShareRequired(): boolean {
+  if (typeof navigator === "undefined") return true;
+  if (detectMobileDevice()) return false;
+  return Boolean(navigator.mediaDevices?.getDisplayMedia);
+}
+
+function detectFullscreenSupported(): boolean {
+  if (typeof document === "undefined") return false;
+  if (typeof navigator !== "undefined" && /iPhone|iPad|iPod/i.test(navigator.userAgent)) {
+    return false;
+  }
+  return Boolean(document.documentElement?.requestFullscreen);
+}
+
 export function useMediaEngine() {
   const [deviceStatus, setDeviceStatus] = useState<DeviceStatus>({
     cameraActive: false,
@@ -25,6 +52,23 @@ export function useMediaEngine() {
   const [micVolume, setMicVolume] = useState<number>(0);
   const [webcamStream, setWebcamStream] = useState<MediaStream | null>(null);
   const [screenStream, setScreenStream] = useState<MediaStream | null>(null);
+  const [isMobileDevice, setIsMobileDevice] = useState<boolean>(false);
+  const [isScreenRequired, setIsScreenRequired] = useState<boolean>(true);
+  const [isFullscreenSupported, setIsFullscreenSupported] = useState<boolean>(true);
+
+  useEffect(() => {
+    const mobile = detectMobileDevice();
+    const screenReq = detectScreenShareRequired();
+    setIsMobileDevice(mobile);
+    setIsScreenRequired(screenReq);
+    setIsFullscreenSupported(detectFullscreenSupported());
+    if (!screenReq) {
+      setDeviceStatus((prev) => ({
+        ...prev,
+        screenPermission: "unsupported",
+      }));
+    }
+  }, []);
 
   const webcamStreamRef = useRef<MediaStream | null>(null);
   const screenStreamRef = useRef<MediaStream | null>(null);
@@ -91,13 +135,19 @@ export function useMediaEngine() {
     }
 
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: {
-          width: { ideal: 1280 },
-          height: { ideal: 720 },
-          facingMode: "user",
-        },
-      });
+      let stream: MediaStream;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: {
+            width: { ideal: 1280 },
+            height: { ideal: 720 },
+            facingMode: "user",
+          },
+        });
+      } catch {
+        // Fallback for strict mobile camera drivers that reject resolution/facingMode hints
+        stream = await navigator.mediaDevices.getUserMedia({ video: true });
+      }
 
       const videoTrack = stream.getVideoTracks()[0];
       if (!videoTrack) throw new Error("No video track returned");
@@ -194,14 +244,15 @@ export function useMediaEngine() {
     }));
   }, []);
 
-  // STEP 4: Request Full Screen Sharing
+  // STEP 4: Request Full Screen Sharing (Optional on mobile devices without getDisplayMedia)
   const requestScreenShare = useCallback(async (): Promise<boolean> => {
-    if (typeof navigator === "undefined" || !navigator.mediaDevices?.getDisplayMedia) {
+    if (!detectScreenShareRequired() || !navigator.mediaDevices?.getDisplayMedia) {
       setDeviceStatus((prev) => ({
         ...prev,
+        screenShareActive: false,
         screenPermission: "unsupported",
       }));
-      return false;
+      return true;
     }
 
     try {
@@ -231,6 +282,18 @@ export function useMediaEngine() {
       return true;
     } catch (err: unknown) {
       console.warn("Screen share error:", err);
+      const isUnsupported =
+        err instanceof DOMException &&
+        (err.name === "NotSupportedError" || err.name === "TypeError");
+      if (isUnsupported || detectMobileDevice()) {
+        setDeviceStatus((prev) => ({
+          ...prev,
+          screenShareActive: false,
+          screenPermission: "unsupported",
+        }));
+        setIsScreenRequired(false);
+        return true;
+      }
       const isDenied =
         err instanceof DOMException &&
         (err.name === "NotAllowedError" || err.name === "PermissionDeniedError");
@@ -270,12 +333,13 @@ export function useMediaEngine() {
           .getVideoTracks()
           .some((t) => t.readyState === "live" && t.enabled)
     );
+    const screenRequired = detectScreenShareRequired();
 
     return {
       cameraLive: isCamActive,
       micLive: isMicActive,
       screenLive: isScreenActive,
-      allLive: isCamActive && isMicActive && isScreenActive,
+      allLive: isCamActive && isMicActive && (!screenRequired || isScreenActive),
     };
   }, []);
 
@@ -367,6 +431,9 @@ export function useMediaEngine() {
     micVolume,
     webcamStream,
     screenStream,
+    isMobileDevice,
+    isScreenRequired,
+    isFullscreenSupported,
     requestCamera,
     requestMicrophone,
     requestScreenShare,

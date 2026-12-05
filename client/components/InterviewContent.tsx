@@ -143,6 +143,9 @@ export default function InterviewContent() {
     micVolume,
     webcamStream,
     screenStream,
+    isMobileDevice,
+    isScreenRequired,
+    isFullscreenSupported,
     requestCamera,
     requestMicrophone,
     requestScreenShare,
@@ -168,6 +171,8 @@ export default function InterviewContent() {
     setFinalTranscript,
   } = useSpeechEngine(persona);
 
+  const isFullscreenRequired = isFullscreenSupported && !isMobileDevice;
+
   // Attention & Integrity Monitor
   const {
     tabSwitches,
@@ -188,6 +193,7 @@ export default function InterviewContent() {
     isActive: hasStartedSession && !isInterviewComplete,
     webcamStream,
     screenStream,
+    requireFullscreen: isFullscreenRequired,
     onSpeakWarning: (warningMessage) => {
       speak(warningMessage);
     },
@@ -232,24 +238,28 @@ export default function InterviewContent() {
       return;
     }
 
-    // STEP 4: Request Entire Screen Sharing
-    setSetupStage("requesting_screen");
-    const screenOk = await requestScreenShare();
-    if (!screenOk) {
-      setSetupStage("failed");
-      setSetupError(
-        "Screen sharing was cancelled or denied. Entire screen sharing is mandatory to conduct this proctored technical interview."
-      );
-      return;
+    // STEP 4: Request Entire Screen Sharing (Desktop only; optional on mobile phones)
+    if (isScreenRequired) {
+      setSetupStage("requesting_screen");
+      const screenOk = await requestScreenShare();
+      if (!screenOk) {
+        setSetupStage("failed");
+        setSetupError(
+          "Screen sharing was cancelled or denied. Entire screen sharing is mandatory on desktop browsers to conduct this proctored technical interview."
+        );
+        return;
+      }
     }
 
-    // STEP 5: Verify all three are actively live
+    // STEP 5: Verify required devices are actively live
     setSetupStage("verifying");
     const verification = verifyDevicesActive();
     if (!verification.allLive) {
       setSetupStage("failed");
       setSetupError(
-        "Device verification failed. Please ensure camera, microphone, and entire screen share are actively transmitting."
+        isScreenRequired
+          ? "Device verification failed. Please ensure camera, microphone, and entire screen share are actively transmitting."
+          : "Device verification failed. Please ensure your phone camera and microphone are active."
       );
       return;
     }
@@ -260,7 +270,11 @@ export default function InterviewContent() {
 
   const isCamLive = deviceStatus.cameraActive && deviceStatus.cameraPermission === "granted";
   const isMicLive = deviceStatus.micActive && deviceStatus.micPermission === "granted";
-  const isScreenLive = deviceStatus.screenShareActive && deviceStatus.screenPermission === "granted";
+  const isScreenOptionalMode =
+    !isScreenRequired || deviceStatus.screenPermission === "unsupported";
+  const isScreenLive =
+    isScreenOptionalMode ||
+    (deviceStatus.screenShareActive && deviceStatus.screenPermission === "granted");
   const allDevicesLive = isCamLive && isMicLive && isScreenLive;
 
   const canBeginInterview =
@@ -489,12 +503,12 @@ export default function InterviewContent() {
     }
   }, [domain, user?.name, persona.name, speak, startListening]);
 
-  // STEP 8: Handler to Enter Fullscreen and Begin Session
+  // STEP 8: Handler to Enter Fullscreen (when supported) and Begin Session
   const handleBeginFullscreenInterview = async () => {
     if (!canBeginInterview) return;
 
     try {
-      if (document.documentElement.requestFullscreen) {
+      if (isFullscreenRequired && document.documentElement.requestFullscreen) {
         await document.documentElement.requestFullscreen().catch(() => {});
       }
     } catch (err) {
@@ -924,7 +938,9 @@ export default function InterviewContent() {
                 {setupError}
               </p>
               <p className="text-[11px] text-zinc-400">
-                Camera, microphone, and entire screen sharing permissions are strictly required for proctoring and cannot be bypassed. Click below to try again.
+                {isScreenRequired
+                  ? "Camera, microphone, and entire screen sharing permissions are required on desktop. Click below to try again."
+                  : "Camera and microphone permissions are required to attend your mobile interview. Click below to try again."}
               </p>
               <Button
                 onClick={runDeviceSetup}
@@ -1034,24 +1050,36 @@ export default function InterviewContent() {
                 </div>
 
                 {/* 3. Entire Screen Share Check */}
-                <div className="p-3 rounded-xl bg-zinc-950/60 border border-zinc-800 flex items-center justify-between">
+                <div className="p-3 rounded-xl bg-zinc-950/60 border border-zinc-800 flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2.5">
                     <div className={`p-1.5 rounded-lg ${isScreenLive ? "bg-emerald-500/15 text-emerald-400" : "bg-zinc-800 text-zinc-400"}`}>
                       <ScreenShare className="w-4 h-4" />
                     </div>
                     <div>
-                      <p className="font-semibold text-zinc-200">3. Entire Screen Share</p>
-                      <p className="text-[11px] text-zinc-400">Full monitor share required for session integrity</p>
+                      <p className="font-semibold text-zinc-200">
+                        {isScreenOptionalMode ? "3. Screen Proctoring (Mobile Mode)" : "3. Entire Screen Share"}
+                      </p>
+                      <p className="text-[11px] text-zinc-400">
+                        {isScreenOptionalMode
+                          ? "Optional on phones — camera & tab-focus proctoring enabled"
+                          : "Full monitor share required for session integrity"}
+                      </p>
                     </div>
                   </div>
-                  <span className={`text-[11px] font-bold px-2 py-0.5 rounded-full border ${
+                  <span className={`text-[11px] font-bold px-2 py-0.5 rounded-full border flex-shrink-0 ${
                     isScreenLive
                       ? "bg-emerald-500/15 text-emerald-400 border-emerald-500/30"
                       : setupStage === "requesting_screen"
                         ? "bg-amber-500/15 text-amber-400 border-amber-500/30"
                         : "bg-zinc-800/80 text-zinc-500 border-zinc-700"
                   }`}>
-                    {isScreenLive ? "✓ Screen Shared" : setupStage === "requesting_screen" ? "Requesting..." : "Pending"}
+                    {isScreenOptionalMode
+                      ? "✓ Phone Ready"
+                      : isScreenLive
+                        ? "✓ Screen Shared"
+                        : setupStage === "requesting_screen"
+                          ? "Requesting..."
+                          : "Pending"}
                   </span>
                 </div>
 
@@ -1150,7 +1178,9 @@ export default function InterviewContent() {
               >
                 <Maximize2 className="w-4 h-4 mr-2" />
                 {canBeginInterview
-                  ? "Begin Fullscreen Interview"
+                  ? isFullscreenRequired
+                    ? "Begin Fullscreen Interview"
+                    : "Begin Mobile Interview"
                   : !isFaceDetected
                     ? "Position Face in Camera to Begin"
                     : !isLightingAdequate
@@ -1272,8 +1302,8 @@ export default function InterviewContent() {
         </div>
       )}
 
-      {/* Persistent Fullscreen Exited Warning Banner */}
-      {!isFullscreenActive && (
+      {/* Persistent Fullscreen Exited Warning Banner (Desktop browsers enforcing fullscreen) */}
+      {isFullscreenRequired && !isFullscreenActive && (
         <div className="bg-amber-500 text-black px-4 py-2 text-xs sm:text-sm font-bold flex items-center justify-between gap-2 shadow-lg z-50">
           <div className="flex items-center gap-2">
             <AlertTriangle className="w-4 h-4 flex-shrink-0" />
@@ -1293,8 +1323,8 @@ export default function InterviewContent() {
         </div>
       )}
 
-      {/* Screen Share Interrupted Pause Overlay */}
-      {!deviceStatus.screenShareActive && (
+      {/* Screen Share Interrupted Pause Overlay (Desktop only when screen share is required) */}
+      {isScreenRequired && !deviceStatus.screenShareActive && (
         <div className="fixed inset-0 z-50 bg-black/90 backdrop-blur-md flex items-center justify-center p-4">
           <Card className="max-w-md w-full p-6 bg-zinc-900 border border-amber-500/40 shadow-2xl rounded-2xl text-center space-y-4 animate-in zoom-in-95 duration-200">
             <div className="w-14 h-14 rounded-2xl bg-amber-500/15 border border-amber-500/30 text-amber-400 flex items-center justify-center mx-auto text-2xl">
@@ -1477,7 +1507,7 @@ export default function InterviewContent() {
                     }
                   }}
                   disabled={isLoading}
-                  className="w-full bg-zinc-950/80 border border-zinc-800 rounded-xl p-3 text-sm text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-emerald-500/50 focus:ring-1 focus:ring-emerald-500/30 resize-none transition-all"
+                  className="w-full bg-zinc-950/80 border border-zinc-800 rounded-xl p-3 pb-14 sm:pb-12 text-sm text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-emerald-500/50 focus:ring-1 focus:ring-emerald-500/30 resize-none transition-all"
                 />
 
                 {/* Submit and Skip Buttons Inside Textarea */}

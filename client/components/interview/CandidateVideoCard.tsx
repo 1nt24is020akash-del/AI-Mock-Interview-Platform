@@ -195,14 +195,18 @@ export function CandidateVideoCard({
           {/* Screen Share Status */}
           <span
             className={`flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium border ${
-              deviceStatus.screenShareActive
+              deviceStatus.screenShareActive || deviceStatus.screenPermission === "unsupported"
                 ? "bg-emerald-500/15 border-emerald-500/30 text-emerald-400"
                 : "bg-zinc-800/80 border-zinc-700 text-zinc-400"
             }`}
           >
             <ScreenShare className="w-3 h-3" />
             <span className="hidden sm:inline">
-              {deviceStatus.screenShareActive ? "Screen On" : "No Screen"}
+              {deviceStatus.screenPermission === "unsupported"
+                ? "Mobile"
+                : deviceStatus.screenShareActive
+                  ? "Screen On"
+                  : "No Screen"}
             </span>
           </span>
         </div>

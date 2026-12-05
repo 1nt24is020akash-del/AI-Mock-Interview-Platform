@@ -81,18 +81,28 @@ export function InterviewControlBar({
         </div>
 
         {/* Screen Share Status / Action Button */}
-        <button
-          onClick={onToggleScreenShare}
-          title={deviceStatus.screenShareActive ? "Screen is being shared" : "Share entire screen"}
-          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold border transition-all ${
-            deviceStatus.screenShareActive
-              ? "bg-emerald-500/15 border-emerald-500/30 text-emerald-400 hover:bg-emerald-500/25"
-              : "bg-amber-500/15 border-amber-500/40 text-amber-300 hover:bg-amber-500/25 animate-pulse"
-          }`}
-        >
-          <ScreenShare className="w-3.5 h-3.5" />
-          <span>{deviceStatus.screenShareActive ? "Screen Shared" : "Share Screen"}</span>
-        </button>
+        {deviceStatus.screenPermission === "unsupported" ? (
+          <div
+            title="Mobile camera and tab-focus proctoring mode"
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold border select-none bg-emerald-500/15 border-emerald-500/30 text-emerald-400"
+          >
+            <CheckCircle2 className="w-3.5 h-3.5" />
+            <span>Mobile Mode</span>
+          </div>
+        ) : (
+          <button
+            onClick={onToggleScreenShare}
+            title={deviceStatus.screenShareActive ? "Screen is being shared" : "Share entire screen"}
+            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold border transition-all ${
+              deviceStatus.screenShareActive
+                ? "bg-emerald-500/15 border-emerald-500/30 text-emerald-400 hover:bg-emerald-500/25"
+                : "bg-amber-500/15 border-amber-500/40 text-amber-300 hover:bg-amber-500/25 animate-pulse"
+            }`}
+          >
+            <ScreenShare className="w-3.5 h-3.5" />
+            <span>{deviceStatus.screenShareActive ? "Screen Shared" : "Share Screen"}</span>
+          </button>
+        )}
 
         {/* Vertical Divider */}
         <div className="h-6 w-[1px] bg-zinc-700/60 mx-1 hidden sm:block" />

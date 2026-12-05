@@ -165,25 +165,45 @@ export function RealtimeFeedbackPanel({
 
           {/* Screen Shared */}
           <div className="flex items-center gap-1.5 p-2 rounded-lg bg-zinc-950/60 border border-zinc-800">
-            {deviceStatus.screenShareActive ? (
+            {deviceStatus.screenShareActive || deviceStatus.screenPermission === "unsupported" ? (
               <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 flex-shrink-0" />
             ) : (
               <AlertTriangle className="w-3.5 h-3.5 text-amber-400 flex-shrink-0" />
             )}
-            <span className={deviceStatus.screenShareActive ? "text-zinc-200" : "text-amber-400"}>
-              {deviceStatus.screenShareActive ? "Screen Shared" : "Screen Stopped"}
+            <span
+              className={
+                deviceStatus.screenShareActive || deviceStatus.screenPermission === "unsupported"
+                  ? "text-zinc-200"
+                  : "text-amber-400"
+              }
+            >
+              {deviceStatus.screenPermission === "unsupported"
+                ? "Mobile Proctored"
+                : deviceStatus.screenShareActive
+                  ? "Screen Shared"
+                  : "Screen Stopped"}
             </span>
           </div>
 
           {/* Fullscreen Mode */}
           <div className="flex items-center gap-1.5 p-2 rounded-lg bg-zinc-950/60 border border-zinc-800">
-            {isFullscreen ? (
+            {isFullscreen || deviceStatus.screenPermission === "unsupported" ? (
               <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 flex-shrink-0" />
             ) : (
               <Maximize2 className="w-3.5 h-3.5 text-amber-400 flex-shrink-0" />
             )}
-            <span className={isFullscreen ? "text-zinc-200" : "text-amber-400"}>
-              {isFullscreen ? "Fullscreen On" : "Fullscreen Off"}
+            <span
+              className={
+                isFullscreen || deviceStatus.screenPermission === "unsupported"
+                  ? "text-zinc-200"
+                  : "text-amber-400"
+              }
+            >
+              {isFullscreen
+                ? "Fullscreen On"
+                : deviceStatus.screenPermission === "unsupported"
+                  ? "Mobile View"
+                  : "Fullscreen Off"}
             </span>
           </div>
 

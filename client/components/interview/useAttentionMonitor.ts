@@ -7,6 +7,7 @@ interface UseAttentionMonitorProps {
   isActive: boolean;
   webcamStream: MediaStream | null;
   screenStream: MediaStream | null;
+  requireFullscreen?: boolean;
   onSpeakWarning?: (warningMessage: string) => void;
 }
 
@@ -16,6 +17,7 @@ export function useAttentionMonitor({
   isActive,
   webcamStream,
   screenStream,
+  requireFullscreen = true,
   onSpeakWarning,
 }: UseAttentionMonitorProps) {
   const [tabSwitches, setTabSwitches] = useState<number>(0);
@@ -112,7 +114,7 @@ export function useAttentionMonitor({
       const currentlyFullscreen = Boolean(document.fullscreenElement);
       setIsFullscreen(currentlyFullscreen);
 
-      if (!currentlyFullscreen && isActive) {
+      if (requireFullscreen && !currentlyFullscreen && isActive) {
         setFullscreenExits((c) => c + 1);
         setAttentionWarnings((w) => w + 1);
         triggerWarning(
@@ -136,7 +138,7 @@ export function useAttentionMonitor({
       window.removeEventListener("blur", handleWindowBlur);
       document.removeEventListener("fullscreenchange", handleFullscreenChange);
     };
-  }, [isActive, triggerWarning]);
+  }, [isActive, requireFullscreen, triggerWarning]);
 
   // 2. Screen Share Interruption Monitor
   useEffect(() => {
